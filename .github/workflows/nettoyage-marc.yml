@@ -1,0 +1,127 @@
+name: Nettoyage doublons cave Marc
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ '.github/workflows/nettoyage-marc.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  nettoyage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Nettoyage
+        env:
+          TOK: ${{ secrets.MA_CAVE_TOKEN }}
+        run: |
+          python3 << 'PYEOF'
+          import json, os, urllib.request, datetime
+          from collections import defaultdict
+
+          BASE = "https://family-wine-cellar.pages.dev"
+          TOK = os.environ.get("TOK", "")
+          L = []
+          def log(s): L.append(s)
+
+          def pull():
+              req = urllib.request.Request(BASE + "/api/db/pull?profil=marc",
+                                           headers={"Authorization": "Bearer " + TOK})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return json.load(r)
+
+          def norm(s): return (s or "").lower().strip()
+
+          try:
+              if not TOK:
+                  raise Exception("Secret MA_CAVE_TOKEN absent du dépôt (Settings > Secrets and variables > Actions)")
+              d = pull()
+              bs = d.get("bouteilles") or []
+              log("Bouteilles profil marc AVANT : " + str(len(bs)))
+              neuds = [b for b in bs if norm(b.get("cave")) == "neudorf"]
+              olds  = [b for b in bs if norm(b.get("cave")) != "neudorf"]
+              log("Copies Neudorf : " + str(len(neuds)) + " — autres caves : " + str(len(olds)))
+
+              def matches(old, neu):
+                  if norm(old.get("nom")) != norm(neu.get("nom")): return False
+                  om, nm = old.get("millesime"), neu.get("millesime")
+                  if om not in (None, "", 0) and om != nm: return False
+                  oc, oa = norm(old.get("cuvee")), norm(old.get("appellation"))
+                  nc, na = norm(neu.get("cuvee")), norm(neu.get("appellation"))
+                  if oc == nc and oa == na: return True
+                  okC = (not oc) or (oc in nc)
+                  okA = (not oa) or (oa in nc) or (oa == na)
+                  return okC and okA
+
+              to_delete = []
+              for old in olds:
+                  cands = [n for n in neuds if matches(old, n)]
+                  if cands:
+                      best = next((n for n in cands if norm(n.get("cuvee")) == norm(old.get("cuvee"))
+                                   and norm(n.get("appellation")) == norm(old.get("appellation"))), cands[0])
+                      to_delete.append((old, best))
+
+              g = defaultdict(list)
+              for n in neuds:
+                  g[(norm(n.get("nom")), str(n.get("millesime")), norm(n.get("type")), norm(n.get("cuvee")))].append(n)
+              extra_neu = []
+              for k, v in g.items():
+                  if len(v) > 1:
+                      v.sort(key=lambda b: (b.get("modifLe") or ""), reverse=True)
+                      extra_neu += v[1:]
+
+              ids = []
+              for old, neu in to_delete:
+                  log("Suppression : " + str(old.get("nom")) + " | cave: " + str(old.get("cave") or "—") +
+                      " | x" + str(old.get("quantite") or "?") + "  (doublon de la copie Neudorf)")
+                  ids.append(old.get("id"))
+              for b in extra_neu:
+                  log("Suppression : doublon pur Neudorf de " + str(b.get("nom")))
+                  ids.append(b.get("id"))
+              ids = [i for i in dict.fromkeys(ids) if i]
+
+              if len(ids) > 60:
+                  raise Exception("Garde-fou : " + str(len(ids)) + " suppressions demandées (> 60) — rien n'a été supprimé")
+
+              if ids:
+                  payload = {"profil": "marc", "actions": [{"t": "b-", "id": i} for i in ids]}
+                  req = urllib.request.Request(BASE + "/api/db/push",
+                      data=json.dumps(payload).encode(),
+                      headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json", "x-del-force": "1"})
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      rep = json.load(r)
+                  log("Push : " + json.dumps(rep))
+
+              d2 = pull()
+              bs2 = d2.get("bouteilles") or []
+              neuds2 = [b for b in bs2 if norm(b.get("cave")) == "neudorf"]
+              olds2  = [b for b in bs2 if norm(b.get("cave")) != "neudorf"]
+              restants = sum(1 for o in olds2 if any(matches(o, n) for n in neuds2))
+              log("")
+              log("Bouteilles profil marc APRÈS : " + str(len(bs2)))
+              log("Copies Neudorf restantes : " + str(len(neuds2)))
+              log("Doublons whisky restants : " + str(restants))
+              ok = (len(ids) == 0) or (restants == 0)
+              log("")
+              log("VERDICT : " + ("OK — nettoyage réussi" if ok else "ATTENTION — des doublons subsistent, voir ci-dessus"))
+          except Exception as e:
+              log("ERREUR : " + str(e))
+          finally:
+              out = ["# Nettoyage doublons cave Marc", "",
+                  "Exécuté le : " + datetime.datetime.now().strftime("%d/%m/%Y %H:%M UTC"), ""]
+              out += L
+              open("CLEANUP_RESULT.md", "w").write("\n".join(out))
+          PYEOF
+
+      - name: Compte-rendu
+        if: always()
+        run: |
+          git config user.name "vibe-nettoyage"
+          git config user.email "actions@users.noreply.github.com"
+          git add CLEANUP_RESULT.md
+          git commit -m "Compte-rendu du nettoyage des doublons (cave Marc)" || echo "rien a committer"
+          git push
