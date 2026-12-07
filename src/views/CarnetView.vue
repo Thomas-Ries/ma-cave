@@ -7,12 +7,27 @@ import { useCave } from "../stores/cave.js";
 import Ic from "../components/Ic.vue";
 import ListesSheet from "../components/ListesSheet.vue";
 import RecettesSheet from "../components/RecettesSheet.vue";
+import DoublonsSheet from "../components/DoublonsSheet.vue";
 import { nbRecettes } from "../lib/recettes.js";
 
 const cave = useCave();
 const router = useRouter();
 const showListes = ref(false);
 const showRecettes = ref(false);
+const showDoublons = ref(false);
+/* Doublons : même nom+millésime+type dans des caves différentes */
+const nbDoublons = computed(() => {
+  const stock = (cave.db.bouteilles || []).filter(b => (b.quantite || 0) > 0);
+  const m = new Map();
+  for (const b of stock) {
+    const k = (b.nom || "").toLowerCase().trim() + "|" + (b.millesime ?? "") + "|" + (b.type || "Vin");
+    if (!m.has(k)) m.set(k, 0);
+    m.set(k, m.get(k) + 1);
+  }
+  let n = 0;
+  for (const v of m.values()) if (v > 1) n += v - 1;
+  return n;
+});
 const nbRec = ref(nbRecettes());
 
 /* Bues sans note : le carnet attend qu'on raconte la dégustation */
@@ -67,6 +82,16 @@ function vers(p) { router.push(p); }
         <Ic name="chevR" cls="w-4 h-4 text-muted shrink-0" />
       </button>
 
+      <button @click="showDoublons = true" class="w-full flex items-center gap-3 bg-white border border-hairline rounded-xl2 p-4 text-left card-sh">
+        <span class="w-10 h-10 rounded-full bg-accent/10 text-accent flex items-center justify-center shrink-0"><Ic name="grid" cls="w-5 h-5" /></span>
+        <span class="flex-1 min-w-0">
+          <span class="block text-sm font-medium">Doublons</span>
+          <span class="block text-[11px] text-muted mt-0.5">Même bouteille dans deux caves, après un import</span>
+        </span>
+        <span v-if="nbDoublons" class="px-2 py-0.5 rounded-full bg-accent text-white text-[11px] shrink-0">{{ nbDoublons }}</span>
+        <Ic name="chevR" cls="w-4 h-4 text-muted shrink-0" />
+      </button>
+
       <button @click="vers('/coeurs')" class="w-full flex items-center gap-3 bg-white border border-hairline rounded-xl2 p-4 text-left card-sh">
         <span class="w-10 h-10 rounded-full bg-accent/10 text-accent flex items-center justify-center shrink-0"><Ic name="heart" cls="w-5 h-5 fill-current" /></span>
         <span class="flex-1 min-w-0">
@@ -90,5 +115,6 @@ function vers(p) { router.push(p); }
 
     <ListesSheet :open="showListes" @close="showListes = false" @to-cave="() => router.push('/cave')" />
   <RecettesSheet :open="showRecettes" @close="showRecettes = false; nbRec = nbRecettes()" />
+  <DoublonsSheet :open="showDoublons" @close="showDoublons = false" />
   </section>
 </template>
