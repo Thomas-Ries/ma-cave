@@ -20,7 +20,7 @@ jobs:
           TOK: ${{ secrets.MA_CAVE_TOKEN }}
         run: |
           python3 << 'PYEOF'
-          import json, os, urllib.request, datetime
+          import json, os, urllib.request, urllib.error, datetime
           from collections import defaultdict
 
           BASE = "https://family-wine-cellar.pages.dev"
@@ -28,9 +28,10 @@ jobs:
           L = []
           def log(s): L.append(s)
 
+          UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"
           def pull():
               req = urllib.request.Request(BASE + "/api/db/pull?profil=marc",
-                                           headers={"Authorization": "Bearer " + TOK})
+                                           headers={"Authorization": "Bearer " + TOK, "User-Agent": UA})
               with urllib.request.urlopen(req, timeout=60) as r:
                   return json.load(r)
 
@@ -91,7 +92,7 @@ jobs:
                   payload = {"profil": "marc", "actions": [{"t": "b-", "id": i} for i in ids]}
                   req = urllib.request.Request(BASE + "/api/db/push",
                       data=json.dumps(payload).encode(),
-                      headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json", "x-del-force": "1"})
+                      headers={"Authorization": "Bearer " + TOK, "Content-Type": "application/json", "x-del-force": "1", "User-Agent": UA})
                   with urllib.request.urlopen(req, timeout=60) as r:
                       rep = json.load(r)
                   log("Push : " + json.dumps(rep))
@@ -108,6 +109,10 @@ jobs:
               ok = (len(ids) == 0) or (restants == 0)
               log("")
               log("VERDICT : " + ("OK — nettoyage réussi" if ok else "ATTENTION — des doublons subsistent, voir ci-dessus"))
+          except urllib.error.HTTPError as e:
+              try: corps = e.read().decode("utf-8", "replace")[:400]
+              except Exception: corps = ""
+              log("ERREUR HTTP " + str(e.code) + " : " + corps)
           except Exception as e:
               log("ERREUR : " + str(e))
           finally:
